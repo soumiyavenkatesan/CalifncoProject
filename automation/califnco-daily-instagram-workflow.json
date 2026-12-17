@@ -1,0 +1,275 @@
+{
+  "name": "Califnco Daily Instagram Product Publisher (10 AM IST)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger-10am-ist",
+      "name": "Daily 10 AM IST Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "manual-trigger-test",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Products"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-products",
+      "name": "Read Products from Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        460,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((item) => item.json);\n\nif (!rows || rows.length === 0) {\n  return [];\n}\n\nconst nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000);\nconst todayIst = nowIst.toISOString().slice(0, 10);\n\nconst validRows = rows.filter(\n  (r) =>\n    r['Product ID'] &&\n    r['Product name'] &&\n    String(r['Product image URL'] || '').startsWith('https://')\n);\n\n// Prefer scheduled today Pending, then oldest Pending, then Failed retry\nconst pendingRows = validRows.filter(\n  (r) => String(r['Instagram posting status'] || '').trim().toLowerCase() === 'pending'\n);\nconst failedRows = validRows.filter(\n  (r) => String(r['Instagram posting status'] || '').trim().toLowerCase() === 'failed'\n);\n\nconst selected =\n  pendingRows.find((r) => String(r['Scheduled posting date'] || '').trim() === todayIst) ||\n  pendingRows[0] ||\n  failedRows[0] ||\n  null;\n\nif (!selected) {\n  return [];\n}\n\nreturn [\n  {\n    json: {\n      productId: String(selected['Product ID']).trim(),\n      productName: String(selected['Product name']).trim(),\n      category: String(selected['Product category'] || 'Water Purifiers').trim(),\n      description: String(selected['Product description'] || '').trim(),\n      price: String(selected['Product price'] || '').trim(),\n      sourceImageUrl: String(selected['Product image URL']).trim(),\n      keyFeatures: String(selected['Key features'] || '').trim(),\n      scheduledDate: String(selected['Scheduled posting date'] || todayIst).trim(),\n      runTimestampIst: nowIst.toISOString(),\n    },\n  },\n];"
+      },
+      "id": "code-select-product",
+      "name": "Select Next Eligible Product",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const product = $input.first().json;\nconst provider = String($env.AI_PROVIDER || 'gemini').trim().toLowerCase();\nconst geminiKey = String($env.GEMINI_API_KEY || '').trim();\nconst groqKey = String($env.GROQ_API_KEY || '').trim();\n\nconst prompt = [\n  'Write a clean, professional Instagram post caption for Califnco (a water purifier & water equipment brand).',\n  'Rules:',\n  '- Use ONLY the verified product details provided below.',\n  '- Do NOT invent specifications, discounts, certifications, or unsupported medical/health claims.',\n  '- Include the exact product name, 2-3 verified features, a friendly call to action, and 5-7 relevant hashtags including #Califnco.',\n  '- Keep it under 120 words.',\n  '',\n  `Product Name: ${product.productName}`,\n  `Category: ${product.category}`,\n  `Price: ${product.price}`,\n  `Description: ${product.description}`,\n  `Verified Features: ${product.keyFeatures}`,\n].join('\\n');\n\nconst fallbackCaption = [\n  `Meet the ${product.productName} by Califnco.`,\n  product.description,\n  product.keyFeatures ? `Key specs: ${product.keyFeatures}` : '',\n  `Price: ${product.price}. Explore our ${product.category} range on the Califnco app today!`,\n  '#Califnco #WaterPurifier #CleanWater #HomeAppliances #PureWater',\n]\n  .filter(Boolean)\n  .join('\\n\\n');\n\nlet caption = fallbackCaption;\nlet aiUsed = 'fallback';\nlet aiError = '';\n\ntry {\n  if (provider === 'groq' && groqKey && !groqKey.includes('REPLACE_WITH')) {\n    const res = await this.helpers.httpRequest({\n      method: 'POST',\n      url: 'https://api.groq.com/openai/v1/chat/completions',\n      headers: {\n        Authorization: `Bearer ${groqKey}`,\n        'Content-Type': 'application/json',\n      },\n      body: {\n        model: 'llama-3.1-8b-instant',\n        messages: [{ role: 'user', content: prompt }],\n        temperature: 0.6,\n        max_tokens: 260,\n      },\n      json: true,\n    });\n    const text = res?.choices?.[0]?.message?.content?.trim();\n    if (text) {\n      caption = text;\n      aiUsed = 'groq';\n    }\n  } else if (geminiKey && !geminiKey.includes('REPLACE_WITH')) {\n    const res = await this.helpers.httpRequest({\n      method: 'POST',\n      url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,\n      headers: { 'Content-Type': 'application/json' },\n      body: {\n        contents: [{ parts: [{ text: prompt }] }],\n        generationConfig: { temperature: 0.6, maxOutputTokens: 260 },\n      },\n      json: true,\n    });\n    const text = res?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();\n    if (text) {\n      caption = text;\n      aiUsed = 'gemini';\n    }\n  }\n} catch (err) {\n  aiError = err?.message || 'AI request failed; used verified fallback caption.';\n}\n\nreturn [{ json: { ...product, generatedCaption: caption, aiProviderUsed: aiUsed, aiWarning: aiError } }];"
+      },
+      "id": "code-generate-caption",
+      "name": "Generate AI Caption & Hashtags",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst cloudName = String($env.CLOUDINARY_CLOUD_NAME || '').trim();\nconst uploadPreset = String($env.CLOUDINARY_UPLOAD_PRESET || '').trim();\n\nlet hostedImageUrl = item.sourceImageUrl;\nlet imageNote = '';\n\ntry {\n  if (!cloudName || cloudName.includes('REPLACE_WITH') || !uploadPreset || uploadPreset.includes('REPLACE_WITH')) {\n    throw new Error('Cloudinary credentials not set; falling back to verified source image.');\n  }\n\n  const uploadRes = await this.helpers.httpRequest({\n    method: 'POST',\n    url: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,\n    body: {\n      file: item.sourceImageUrl,\n      upload_preset: uploadPreset,\n      public_id: `califnco_${item.productId}`,\n      folder: 'califnco_instagram',\n    },\n    json: true,\n  });\n\n  if (!uploadRes?.public_id) {\n    throw new Error('Cloudinary did not return a public_id.');\n  }\n\n  // Build clean 1080x1080 branded Instagram promotional card preserving the actual product photo.\n  const safeTitle = encodeURIComponent(\n    item.productName.replace(/,/g, ' ').slice(0, 42)\n  );\n  const safeBadge = encodeURIComponent(`CALIFNCO | ${item.price}`.replace(/,/g, ' '));\n\n  const transformedUrl = `https://res.cloudinary.com/${encodeURIComponent(cloudName)}/image/upload/c_pad,w_1080,h_1080,b_rgb:F8FCFF/l_text:Arial_44_bold:${safeTitle},co_rgb:0A2540,g_south,y_95/l_text:Arial_32_bold:${safeBadge},co_rgb:0284C7,g_north,y_55/${uploadRes.public_id}.jpg`;\n\n  // Verify HTTPS URL responds cleanly before handing to Meta Graph API\n  await this.helpers.httpRequest({\n    method: 'HEAD',\n    url: transformedUrl,\n  });\n\n  hostedImageUrl = transformedUrl;\n} catch (err) {\n  imageNote = err?.message || 'Cloudinary transformation fallback applied.';\n}\n\nreturn [{ json: { ...item, hostedImageUrl, imageNote } }];"
+      },
+      "id": "code-cloudinary-image",
+      "name": "Prepare Branded Image on Cloudinary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst igUserId = String($env.IG_USER_ID || '').trim();\nconst accessToken = String($env.META_ACCESS_TOKEN || '').trim();\nconst graphVersion = String($env.META_GRAPH_VERSION || 'v21.0').trim();\n\nconst baseGraph = `https://graph.facebook.com/${graphVersion}`;\n\nlet publishingStatus = 'Failed';\nlet igPostId = '';\nlet igPostUrl = '';\nlet errorMessage = '';\n\ntry {\n  if (!igUserId || igUserId.includes('REPLACE_WITH') || !accessToken || accessToken.includes('REPLACE_WITH')) {\n    throw new Error('Missing IG_USER_ID or META_ACCESS_TOKEN in automation/.env.');\n  }\n\n  // Step 1: Create Instagram media container\n  const containerRes = await this.helpers.httpRequest({\n    method: 'POST',\n    url: `${baseGraph}/${encodeURIComponent(igUserId)}/media`,\n    qs: {\n      image_url: item.hostedImageUrl,\n      caption: item.generatedCaption,\n      access_token: accessToken,\n    },\n    json: true,\n  });\n\n  const creationId = containerRes?.id;\n  if (!creationId) {\n    throw new Error('Instagram did not return a media container ID.');\n  }\n\n  // Step 2: Poll container readiness (Meta recommends verifying FINISHED before publishing)\n  let ready = false;\n  for (let i = 0; i < 6; i += 1) {\n    await new Promise((resolve) => setTimeout(resolve, 2500));\n    const statusRes = await this.helpers.httpRequest({\n      method: 'GET',\n      url: `${baseGraph}/${encodeURIComponent(creationId)}`,\n      qs: {\n        fields: 'status_code,status',\n        access_token: accessToken,\n      },\n      json: true,\n    });\n    if (statusRes?.status_code === 'FINISHED') {\n      ready = true;\n      break;\n    }\n    if (statusRes?.status_code === 'ERROR') {\n      throw new Error(`Media container failed: ${statusRes?.status || 'Unknown Meta error'}`);\n    }\n  }\n\n  if (!ready) {\n    throw new Error('Instagram media container timed out before FINISHED.');\n  }\n\n  // Step 3: Publish container\n  const publishRes = await this.helpers.httpRequest({\n    method: 'POST',\n    url: `${baseGraph}/${encodeURIComponent(igUserId)}/media_publish`,\n    qs: {\n      creation_id: creationId,\n      access_token: accessToken,\n    },\n    json: true,\n  });\n\n  igPostId = publishRes?.id || '';\n  if (!igPostId) {\n    throw new Error('Instagram media_publish did not return a post ID.');\n  }\n\n  // Step 4: Retrieve official permalink URL\n  const mediaInfo = await this.helpers.httpRequest({\n    method: 'GET',\n    url: `${baseGraph}/${encodeURIComponent(igPostId)}`,\n    qs: {\n      fields: 'id,permalink',\n      access_token: accessToken,\n    },\n    json: true,\n  });\n\n  igPostUrl = mediaInfo?.permalink || `https://www.instagram.com/`;\n  publishingStatus = 'Posted';\n} catch (err) {\n  publishingStatus = 'Failed';\n  errorMessage = err?.response?.body?.error?.message || err?.message || 'Instagram Graph API error.';\n}\n\nreturn [\n  {\n    json: {\n      ...item,\n      publishingStatus,\n      igPostId,\n      igPostUrl,\n      errorMessage,\n    },\n  },\n];"
+      },
+      "id": "code-instagram-publish",
+      "name": "Publish to Instagram Graph API",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Products"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Product ID": "={{ $json.productId }}",
+            "Instagram posting status": "={{ $json.publishingStatus }}",
+            "Published Instagram URL": "={{ $json.igPostUrl }}"
+          },
+          "matchingColumns": [
+            "Product ID"
+          ]
+        },
+        "options": {}
+      },
+      "id": "sheets-update-product",
+      "name": "Update Product Status in Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1660,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Posting Log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Product ID": "={{ $json.productId }}",
+            "Product name": "={{ $json.productName }}",
+            "Date and time": "={{ $json.runTimestampIst }}",
+            "Generated caption": "={{ $json.generatedCaption }}",
+            "Image URL": "={{ $json.hostedImageUrl }}",
+            "Publishing status": "={{ $json.publishingStatus }}",
+            "Instagram post ID": "={{ $json.igPostId }}",
+            "Instagram post URL": "={{ $json.igPostUrl }}",
+            "Error message": "={{ $json.errorMessage }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-append-log",
+      "name": "Append Posting Log in Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1660,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 10 AM IST Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Products from Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Products from Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Products from Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Select Next Eligible Product",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Next Eligible Product": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Caption & Hashtags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Caption & Hashtags": {
+      "main": [
+        [
+          {
+            "node": "Prepare Branded Image on Cloudinary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Branded Image on Cloudinary": {
+      "main": [
+        [
+          {
+            "node": "Publish to Instagram Graph API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish to Instagram Graph API": {
+      "main": [
+        [
+          {
+            "node": "Update Product Status in Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Append Posting Log in Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "versionId": "1"
+}

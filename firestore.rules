@@ -1,0 +1,407 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Trusted Admin UID allowlist (never trusts a client-created role: "admin" field).
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.uid in ['VOvH4mVRHsQbZZg9AqV9UCmf97y2'];
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isCustomer() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserData().role == 'customer';
+    }
+
+    // Only dealers explicitly approved by an admin may read dealerPricing or place dealer orders.
+    function isApprovedDealer() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserData().role == 'dealer'
+        && currentUserData().dealerStatus == 'approved';
+    }
+
+    // Authoritative price lookup from Firestore catalog (never trust client-submitted prices).
+    function authoritativeUnitPrice(productId, isDealer) {
+      return isDealer
+        ? get(/databases/$(database)/documents/dealerPricing/$(productId)).data.wholesalePrice
+        : get(/databases/$(database)/documents/products/$(productId)).data.retailPrice;
+    }
+
+    function validOrderItemAt(items, idx, isDealer) {
+      return idx >= items.size() || (
+        items[idx] is map
+        && items[idx].keys().hasAll([
+          'productId',
+          'productName',
+          'imageUrl',
+          'quantity',
+          'unitPrice',
+          'lineTotal'
+        ])
+        && items[idx].keys().hasOnly([
+          'productId',
+          'productName',
+          'imageUrl',
+          'quantity',
+          'unitPrice',
+          'lineTotal',
+          'minOrderQty',
+          'isWholesale'
+        ])
+        && items[idx].productId is string
+        && items[idx].productId.size() > 0
+        && items[idx].quantity is int
+        && items[idx].quantity >= 1
+        && get(/databases/$(database)/documents/products/$(items[idx].productId)).data.isActive == true
+        && items[idx].quantity <= get(/databases/$(database)/documents/products/$(items[idx].productId)).data.stockQuantity
+        && items[idx].productName == get(/databases/$(database)/documents/products/$(items[idx].productId)).data.productName
+        && (
+          !isDealer
+          || items[idx].quantity >= get(/databases/$(database)/documents/dealerPricing/$(items[idx].productId)).data.minOrderQty
+        )
+        && items[idx].unitPrice == authoritativeUnitPrice(items[idx].productId, isDealer)
+        && items[idx].lineTotal == items[idx].unitPrice * items[idx].quantity
+      );
+    }
+
+    function expectedOrderSubtotal(items) {
+      return (items.size() > 0 ? items[0].lineTotal : 0)
+        + (items.size() > 1 ? items[1].lineTotal : 0)
+        + (items.size() > 2 ? items[2].lineTotal : 0)
+        + (items.size() > 3 ? items[3].lineTotal : 0)
+        + (items.size() > 4 ? items[4].lineTotal : 0)
+        + (items.size() > 5 ? items[5].lineTotal : 0)
+        + (items.size() > 6 ? items[6].lineTotal : 0)
+        + (items.size() > 7 ? items[7].lineTotal : 0);
+    }
+
+    function validDeliveryAddress(addr) {
+      return addr is map
+        && addr.keys().hasAll([
+          'recipientName',
+          'phone',
+          'street',
+          'city',
+          'state',
+          'postalCode'
+        ])
+        && addr.keys().hasOnly([
+          'recipientName',
+          'phone',
+          'street',
+          'city',
+          'state',
+          'postalCode',
+          'notes'
+        ])
+        && addr.recipientName is string && addr.recipientName.size() >= 2
+        && addr.phone is string && addr.phone.size() >= 10
+        && addr.street is string && addr.street.size() >= 4
+        && addr.city is string && addr.city.size() >= 2
+        && addr.state is string && addr.state.size() >= 2
+        && addr.postalCode is string && addr.postalCode.size() >= 5;
+    }
+
+    match /users/{userId} {
+      // Users can read only their own profile; allowlisted Admins can read user records.
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Public registration may ONLY create a user's own document as 'customer'
+      // or as a 'dealer' starting in 'pending' approval status.
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'dealerStatus',
+          'createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 2
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 7
+        && (
+          (request.resource.data.role == 'customer'
+            && !('dealerStatus' in request.resource.data))
+          ||
+          (request.resource.data.role == 'dealer'
+            && request.resource.data.dealerStatus == 'pending')
+        )
+        && request.resource.data.createdAt is timestamp;
+
+      // Owners can update only their name/phone (cannot change role or dealerStatus).
+      // Allowlisted Admins can approve or reject dealer accounts.
+      allow update: if (
+          isOwner(userId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.get('dealerStatus', null) == resource.data.get('dealerStatus', null)
+          && request.resource.data.fullName is string
+          && request.resource.data.phone is string
+        )
+        || (
+          isAdmin()
+          && resource.data.role == 'dealer'
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.dealerStatus in ['pending', 'approved', 'rejected']
+        );
+
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      // Signed-in users can browse categories; only allowlisted Admins can manage them.
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /products/{productId} {
+      // Customers and Dealers can read only active products; Admins can read all products.
+      allow read: if isAdmin() || (isSignedIn() && resource.data.isActive == true);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /dealerPricing/{productId} {
+      // Wholesale prices are isolated from customers and unapproved dealers.
+      allow read: if isAdmin() || isApprovedDealer();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      // Customers and Dealers can read only their own orders (resource == null allows checking
+      // if a newly generated orderId already exists in a transaction); Admins can read all orders.
+      allow get: if isAdmin() || (isSignedIn() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      // Orders are validated against authoritative Firestore catalog prices, stock,
+      // MOQs, role approval, and locked initial payment/fulfilment statuses.
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll([
+          'orderId',
+          'userId',
+          'orderType',
+          'buyerName',
+          'buyerPhone',
+          'buyerEmail',
+          'deliveryAddress',
+          'items',
+          'itemCount',
+          'subtotal',
+          'totalAmount',
+          'paymentStatus',
+          'orderStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'orderId',
+          'userId',
+          'customerUid',
+          'dealerUid',
+          'orderType',
+          'buyerName',
+          'buyerPhone',
+          'buyerEmail',
+          'deliveryAddress',
+          'items',
+          'itemCount',
+          'subtotal',
+          'totalAmount',
+          'paymentStatus',
+          'orderStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.orderId == orderId
+        && request.resource.data.userId == request.auth.uid
+        && (
+          (
+            request.resource.data.orderType == 'customer'
+            && isCustomer()
+            && request.resource.data.customerUid == request.auth.uid
+            && !('dealerUid' in request.resource.data)
+            && request.resource.data.items.size() >= 1
+            && request.resource.data.items.size() <= 8
+          )
+          ||
+          (
+            request.resource.data.orderType == 'dealer'
+            && isApprovedDealer()
+            && request.resource.data.dealerUid == request.auth.uid
+            && !('customerUid' in request.resource.data)
+            && request.resource.data.items.size() >= 1
+            && request.resource.data.items.size() <= 4
+          )
+        )
+        && request.resource.data.buyerName is string
+        && request.resource.data.buyerName.size() >= 2
+        && request.resource.data.buyerPhone is string
+        && request.resource.data.buyerPhone.size() >= 10
+        && request.resource.data.buyerEmail is string
+        && validDeliveryAddress(request.resource.data.deliveryAddress)
+        && request.resource.data.items is list
+        && validOrderItemAt(request.resource.data.items, 0, request.resource.data.orderType == 'dealer')
+        && validOrderItemAt(request.resource.data.items, 1, request.resource.data.orderType == 'dealer')
+        && validOrderItemAt(request.resource.data.items, 2, request.resource.data.orderType == 'dealer')
+        && validOrderItemAt(request.resource.data.items, 3, request.resource.data.orderType == 'dealer')
+        && validOrderItemAt(request.resource.data.items, 4, false)
+        && validOrderItemAt(request.resource.data.items, 5, false)
+        && validOrderItemAt(request.resource.data.items, 6, false)
+        && validOrderItemAt(request.resource.data.items, 7, false)
+        && request.resource.data.subtotal == expectedOrderSubtotal(request.resource.data.items)
+        && request.resource.data.totalAmount == request.resource.data.subtotal
+        && request.resource.data.totalAmount > 0
+        && request.resource.data.itemCount is int
+        && request.resource.data.itemCount >= 1
+        && request.resource.data.paymentStatus == 'pending'
+        && request.resource.data.orderStatus == 'Pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Only allowlisted Admins can update order fulfilment status (orderStatus & updatedAt ONLY).
+      // Buyers cannot modify orderStatus or paymentStatus; payment verification fields can ONLY
+      // be written by the trusted backend (Firebase Admin SDK).
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'orderStatus',
+          'updatedAt'
+        ])
+        && request.resource.data.orderStatus in [
+          'Pending',
+          'Confirmed',
+          'Processing',
+          'Shipped',
+          'Delivered',
+          'Cancelled'
+        ]
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /serviceBookings/{bookingId} {
+      // Only the owning customer (role == 'customer') or allowlisted Admin can read service bookings.
+      // Dealers cannot read customer service bookings.
+      allow get: if isAdmin() || (
+        isCustomer() && (resource == null || resource.data.customerId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isCustomer() && resource.data.customerId == request.auth.uid
+      );
+
+      // Only authenticated Customers can create their own service booking with status == 'Pending'.
+      allow create: if isCustomer()
+        && request.resource.data.keys().hasAll([
+          'bookingId',
+          'customerId',
+          'customerName',
+          'phoneNumber',
+          'serviceType',
+          'serviceDate',
+          'timeSlot',
+          'serviceAddress',
+          'issueDescription',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'bookingId',
+          'customerId',
+          'customerName',
+          'phoneNumber',
+          'serviceType',
+          'serviceDate',
+          'timeSlot',
+          'serviceAddress',
+          'issueDescription',
+          'status',
+          'internalNote',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.bookingId == bookingId
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() >= 2
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.phoneNumber.size() >= 10
+        && request.resource.data.serviceType in [
+          'Water Purifier Installation',
+          'General Maintenance',
+          'Water Purifier Repair',
+          'Filter Replacement',
+          'Other Services'
+        ]
+        && request.resource.data.serviceDate is string
+        && request.resource.data.serviceDate.size() == 10
+        && request.resource.data.timeSlot is string
+        && request.resource.data.timeSlot.size() >= 5
+        && request.resource.data.serviceAddress is string
+        && request.resource.data.serviceAddress.size() >= 6
+        && request.resource.data.issueDescription is string
+        && request.resource.data.issueDescription.size() >= 4
+        && request.resource.data.status == 'Pending'
+        && (!('internalNote' in request.resource.data) || request.resource.data.internalNote == '')
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Only the allowlisted Admin can update service status, internalNote, and updatedAt.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'internalNote',
+          'updatedAt'
+        ])
+        && request.resource.data.status in [
+          'Pending',
+          'Confirmed',
+          'Assigned',
+          'In Progress',
+          'Completed',
+          'Cancelled'
+        ]
+        && (!('internalNote' in request.resource.data) || request.resource.data.internalNote is string)
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Deny access to all other collections by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

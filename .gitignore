@@ -1,5 +1,14 @@
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+# Admin web generated files
+admin-web/node_modules/
+admin-web/dist/
+admin-web/.env
+admin-web/.env.*
+!admin-web/.env.example
 
+# Local logs and temporary files
+*.log
+.DS_Store
 # dependencies
 node_modules/
 
@@ -30,8 +39,21 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# local env files & backend secrets (never commit credentials)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/node_modules/
+automation/.env
+automation/.env.*
+!automation/.env.example
+automation/n8n_data/
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*service-account*.json
 
 # typescript
 *.tsbuildinfo
@@ -39,3 +61,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Windows metadata
+**/desktop.ini
