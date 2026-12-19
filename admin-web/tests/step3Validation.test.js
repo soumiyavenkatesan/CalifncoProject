@@ -108,4 +108,9 @@ test('adminApi and pages never mutate payment verification fields or expose back
     assert.equal(content.includes('firebase-admin'), false);
     assert.equal(content.includes('BEGIN PRIVATE KEY'), false);
   }
+
+  // Verify notification endpoints are wired cleanly across order, service, and dealer updates
+  assert.equal(apiSource.includes("'/api/notifications/order-status'"), true);
+  assert.equal(apiSource.includes("'/api/notifications/service-status'"), true);
+  assert.equal(apiSource.includes("'/api/notifications/dealer-status'"), true);
 });

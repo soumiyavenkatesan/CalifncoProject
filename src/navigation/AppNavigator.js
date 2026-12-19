@@ -1,11 +1,17 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import {
+  createNavigationContainerRef,
+  NavigationContainer,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import * as Notifications from 'expo-notifications';
 
 import { COLORS } from '../constants/colors';
 import { isTrustedAdmin, USER_ROLES } from '../constants/roles';
 import { useAuth } from '../context/AuthContext';
+import { fetchOrderById } from '../services/paymentService';
+import { fetchServiceBookingById } from '../services/serviceBookingService';
 import AdminDashboard from '../screens/AdminDashboard';
 import AdminProductFormScreen from '../screens/AdminProductFormScreen';
 import CartScreen from '../screens/CartScreen';
@@ -27,6 +33,7 @@ import ServiceDetailsScreen from '../screens/ServiceDetailsScreen';
 import WelcomeScreen from '../screens/WelcomeScreen';
 
 const Stack = createNativeStackNavigator();
+const navigationRef = createNavigationContainerRef();
 
 function RoleStack({ user, profile }) {
   if (isTrustedAdmin(user?.uid, profile)) {
@@ -107,7 +114,117 @@ function AuthStack() {
 }
 
 export default function AppNavigator() {
-  const { user, userProfile, initializing } = useAuth();
+  const { user, userProfile, initializing, refreshProfile } = useAuth();
+  const isNavReadyRef = useRef(false);
+  const pendingTapDataRef = useRef(null);
+  const handledNotificationIdsRef = useRef(new Set());
+
+  const routeFromNotificationData = useCallback(
+    async (data) => {
+      if (!data || typeof data !== 'object') {
+        return;
+      }
+
+      if (!user?.uid || !userProfile?.role || !isNavReadyRef.current || !navigationRef.isReady()) {
+        pendingTapDataRef.current = data;
+        return;
+      }
+
+      if (isTrustedAdmin(user.uid, userProfile)) {
+        return;
+      }
+
+      try {
+        if (data.type === 'order_status' && data.orderId) {
+          const order = await fetchOrderById(String(data.orderId)).catch(() => null);
+          if (order) {
+            navigationRef.navigate('OrderDetails', { order, isAdminView: false });
+          } else {
+            navigationRef.navigate('OrderHistory');
+          }
+          return;
+        }
+
+        if (
+          data.type === 'service_status' &&
+          data.bookingId &&
+          userProfile.role === USER_ROLES.CUSTOMER
+        ) {
+          const booking = await fetchServiceBookingById(
+            String(data.bookingId)
+          ).catch(() => null);
+          if (booking) {
+            navigationRef.navigate('ServiceDetails', {
+              booking,
+              isAdminView: false,
+            });
+          } else {
+            navigationRef.navigate('MyServices');
+          }
+          return;
+        }
+
+        if (
+          data.type === 'dealer_status' &&
+          userProfile.role === USER_ROLES.DEALER
+        ) {
+          await refreshProfile().catch(() => {});
+          navigationRef.navigate('DealerDashboard');
+        }
+      } catch (_navError) {
+        // Ignore navigation errors from stale notifications.
+      }
+    },
+    [user?.uid, userProfile, refreshProfile]
+  );
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return undefined;
+    }
+
+    const processResponse = (response) => {
+      const requestId = response?.notification?.request?.identifier;
+      if (requestId && handledNotificationIdsRef.current.has(requestId)) {
+        return;
+      }
+      if (requestId) {
+        handledNotificationIdsRef.current.add(requestId);
+      }
+      const data = response?.notification?.request?.content?.data;
+      if (data) {
+        routeFromNotificationData(data);
+      }
+    };
+
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener(processResponse);
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (lastResponse) {
+          processResponse(lastResponse);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      subscription.remove();
+    };
+  }, [routeFromNotificationData]);
+
+  useEffect(() => {
+    if (
+      user?.uid &&
+      userProfile?.role &&
+      isNavReadyRef.current &&
+      pendingTapDataRef.current
+    ) {
+      const data = pendingTapDataRef.current;
+      pendingTapDataRef.current = null;
+      routeFromNotificationData(data);
+    }
+  }, [user?.uid, userProfile?.role, routeFromNotificationData]);
 
   if (initializing) {
     return (
@@ -119,7 +236,17 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer
+      ref={navigationRef}
+      onReady={() => {
+        isNavReadyRef.current = true;
+        if (user?.uid && userProfile?.role && pendingTapDataRef.current) {
+          const data = pendingTapDataRef.current;
+          pendingTapDataRef.current = null;
+          routeFromNotificationData(data);
+        }
+      }}
+    >
       {user && userProfile ? (
         <RoleStack user={user} profile={userProfile} />
       ) : (

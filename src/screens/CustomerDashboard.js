@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import CatalogSearchBar from '../components/CatalogSearchBar';
 import CategoryFilterBar from '../components/CategoryFilterBar';
+import NotificationStatusBanner from '../components/NotificationStatusBanner';
 import ProductCard from '../components/ProductCard';
 import { COLORS } from '../constants/colors';
 import { RADIUS, SHADOWS, SPACING } from '../constants/theme';
@@ -25,7 +26,8 @@ import { getFriendlyAuthError } from '../utils/authErrors';
 
 export default function CustomerDashboard({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { userProfile, logout } = useAuth();
+  const { userProfile, notificationState, requestNotificationSetup, logout } =
+    useAuth();
   const { totalItems, addToCart } = useCart();
 
   const [products, setProducts] = useState([]);
@@ -243,6 +245,11 @@ export default function CustomerDashboard({ navigation }) {
                   </TouchableOpacity>
                 </View>
               </View>
+
+              <NotificationStatusBanner
+                notificationState={notificationState}
+                onRetryEnable={requestNotificationSetup}
+              />
 
               <Text style={styles.countText}>
                 Showing {filteredProducts.length} active{' '}

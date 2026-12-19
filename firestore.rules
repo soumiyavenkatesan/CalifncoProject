@@ -26,6 +26,12 @@ service cloud.firestore {
         && currentUserData().role == 'customer';
     }
 
+    function isDealer() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserData().role == 'dealer';
+    }
+
     // Only dealers explicitly approved by an admin may read dealerPricing or place dealer orders.
     function isApprovedDealer() {
       return isSignedIn()
@@ -397,6 +403,66 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    function validExpoPushToken(token) {
+      return token is string
+        && token.size() >= 20
+        && token.size() <= 160
+        && token.matches('^Expo(nent)?PushToken\\[[A-Za-z0-9._~+/=-]{6,130}\\]$');
+    }
+
+    function validPushTokenAt(tokens, idx) {
+      return idx >= tokens.size() || validExpoPushToken(tokens[idx]);
+    }
+
+    function validPushTokenDoc(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'role',
+          'tokens',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'role',
+          'tokens',
+          'platform',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.role in ['customer', 'dealer']
+        && data.role == currentUserData().role
+        && data.tokens is list
+        && data.tokens.size() <= 5
+        && validPushTokenAt(data.tokens, 0)
+        && validPushTokenAt(data.tokens, 1)
+        && validPushTokenAt(data.tokens, 2)
+        && validPushTokenAt(data.tokens, 3)
+        && validPushTokenAt(data.tokens, 4)
+        && (!('platform' in data) || data.platform in ['ios', 'android', 'unknown'])
+        && data.updatedAt == request.time;
+    }
+
+    match /pushTokens/{userId} {
+      // Strictly owner-only document reads (no client list queries; backend reads tokens server-side via firebase-admin).
+      allow get: if isOwner(userId) && (isCustomer() || isDealer());
+      allow list: if false;
+
+      // Only the owning Customer or Dealer can create/update their own token document with valid Expo Push Tokens.
+      allow create: if isOwner(userId)
+        && (isCustomer() || isDealer())
+        && validPushTokenDoc(request.resource.data, userId)
+        && request.resource.data.tokens.size() >= 1;
+
+      allow update: if isOwner(userId)
+        && (isCustomer() || isDealer())
+        && validPushTokenDoc(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role;
+
+      allow delete: if isOwner(userId) && (isCustomer() || isDealer());
     }
 
     // Deny access to all other collections by default.

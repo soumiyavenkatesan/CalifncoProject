@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -15,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import CatalogSearchBar from '../components/CatalogSearchBar';
 import CategoryFilterBar from '../components/CategoryFilterBar';
+import NotificationStatusBanner from '../components/NotificationStatusBanner';
 import PrimaryButton from '../components/PrimaryButton';
 import ProductCard from '../components/ProductCard';
 import { COLORS } from '../constants/colors';
@@ -31,7 +33,13 @@ import { getFriendlyAuthError } from '../utils/authErrors';
 
 export default function DealerDashboard({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { userProfile, refreshProfile, logout } = useAuth();
+  const {
+    userProfile,
+    notificationState,
+    requestNotificationSetup,
+    refreshProfile,
+    logout,
+  } = useAuth();
   const { totalItems, addToCart } = useCart();
 
   const dealerStatus = userProfile?.dealerStatus || DEALER_STATUS.PENDING;
@@ -171,7 +179,13 @@ export default function DealerDashboard({ navigation }) {
           </View>
         </LinearGradient>
 
-        <View style={styles.lockedBody}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.lockedBody,
+            { paddingBottom: Math.max(insets.bottom, SPACING.lg) },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.statusCard}>
             <View
               style={[
@@ -231,8 +245,14 @@ export default function DealerDashboard({ navigation }) {
               iconName="log-out-outline"
               onPress={handleLogout}
             />
+
+            <NotificationStatusBanner
+              notificationState={notificationState}
+              onRetryEnable={requestNotificationSetup}
+              compact
+            />
           </View>
-        </View>
+        </ScrollView>
       </View>
     );
   }
@@ -331,6 +351,11 @@ export default function DealerDashboard({ navigation }) {
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
+              />
+
+              <NotificationStatusBanner
+                notificationState={notificationState}
+                onRetryEnable={requestNotificationSetup}
               />
 
               <Text style={styles.countText}>
@@ -453,7 +478,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   lockedBody: {
-    flex: 1,
+    flexGrow: 1,
     padding: SPACING.lg,
     justifyContent: 'center',
   },

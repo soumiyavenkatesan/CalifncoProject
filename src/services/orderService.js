@@ -17,6 +17,7 @@ import {
   PAYMENT_STATUS,
 } from '../constants/orders';
 import { DEALER_STATUS, USER_ROLES } from '../constants/roles';
+import { triggerAdminNotification } from './notificationService';
 
 /**
  * Generates a unique, readable Califnco order ID (e.g., CAL-20261217-A8K2P9).
@@ -275,4 +276,7 @@ export async function updateOrderStatusAsAdmin(orderId, nextStatus) {
     orderStatus: nextStatus,
     updatedAt: serverTimestamp(),
   });
+
+  // Fire-and-forget push notification via backend (backend reads authoritative status from Firestore).
+  void triggerAdminNotification('/api/notifications/order-status', { orderId });
 }

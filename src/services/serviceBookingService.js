@@ -15,6 +15,7 @@ import {
   SERVICE_STATUS_LIST,
   SERVICE_TYPES,
 } from '../constants/services';
+import { triggerAdminNotification } from './notificationService';
 
 /**
  * Generates a unique Califnco service booking ID (e.g., SRV-20261217-K4M8P2).
@@ -157,5 +158,10 @@ export async function updateServiceBookingAsAdmin({
     status,
     internalNote: (internalNote || '').trim(),
     updatedAt: serverTimestamp(),
+  });
+
+  // Fire-and-forget push notification via backend (backend reads authoritative status from Firestore).
+  void triggerAdminNotification('/api/notifications/service-status', {
+    bookingId,
   });
 }

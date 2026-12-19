@@ -18,6 +18,7 @@ import {
   SEED_DEALER_PRICING,
   SEED_PRODUCTS,
 } from '../data/seedCatalogData';
+import { triggerAdminNotification } from './notificationService';
 
 function slugifyCategoryId(name) {
   return name
@@ -277,4 +278,14 @@ export async function fetchDealersForAdmin() {
  */
 export async function updateDealerApprovalStatus(dealerUid, dealerStatus) {
   await updateDoc(doc(db, 'users', dealerUid), { dealerStatus });
+
+  if (
+    dealerStatus === DEALER_STATUS.APPROVED ||
+    dealerStatus === DEALER_STATUS.REJECTED
+  ) {
+    // Fire-and-forget push notification via backend (backend reads authoritative dealerStatus).
+    void triggerAdminNotification('/api/notifications/dealer-status', {
+      dealerUid,
+    });
+  }
 }

@@ -9,9 +9,23 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../config/firebase';
+import { auth, db } from '../config/firebase';
 import { getTimestampMillis } from '../utils/formatters';
 import { buildCustomProductId } from '../utils/validators';
+import {
+  notifyBackendStatusChange,
+  resolveAdminBackendBaseUrl,
+} from './notificationTrigger';
+
+function fireAdminStatusNotification(endpoint, payload) {
+  const baseUrl = resolveAdminBackendBaseUrl();
+  void notifyBackendStatusChange({
+    endpoint,
+    payload,
+    currentUser: auth.currentUser,
+    baseUrl,
+  });
+}
 
 export const ORDER_FULFILMENT_STATUSES = [
   'Pending',
@@ -236,6 +250,12 @@ export async function updateDealerApplicationStatus(dealerUid, dealerStatus) {
     throw new Error('Invalid dealer status.');
   }
   await updateDoc(doc(db, 'users', dealerUid), { dealerStatus });
+
+  if (dealerStatus === 'approved' || dealerStatus === 'rejected') {
+    fireAdminStatusNotification('/api/notifications/dealer-status', {
+      dealerUid,
+    });
+  }
 }
 
 /**
@@ -260,6 +280,8 @@ export async function updateOrderFulfilmentStatus(orderId, orderStatus) {
     orderStatus,
     updatedAt: serverTimestamp(),
   });
+
+  fireAdminStatusNotification('/api/notifications/order-status', { orderId });
 }
 
 /**
@@ -283,5 +305,9 @@ export async function updateServiceBookingDetails(bookingId, { status, internalN
     status,
     internalNote: String(internalNote || '').trim(),
     updatedAt: serverTimestamp(),
+  });
+
+  fireAdminStatusNotification('/api/notifications/service-status', {
+    bookingId,
   });
 }

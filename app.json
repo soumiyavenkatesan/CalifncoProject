@@ -22,7 +22,20 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-font"
-    ]
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#0284C7",
+          "defaultChannel": "califnco-updates"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "dd1c292e-b13c-4ac1-a575-93dbcf8e96a6"
+      }
+    },
+    "owner": "vsoumiya"
   }
 }

@@ -4,6 +4,7 @@ const helmet = require('helmet');
 
 const healthRoutes = require('./routes/healthRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 
 const app = express();
 
@@ -13,6 +14,7 @@ app.use(express.json({ limit: '100kb' }));
 
 app.use('/api', healthRoutes);
 app.use('/api', paymentRoutes);
+app.use('/api', notificationRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Route not found.' });

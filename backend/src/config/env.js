@@ -71,7 +71,25 @@ function loadFirebaseServiceAccount(env = process.env, backendRoot = path.resolv
   return parsed;
 }
 
+const DEFAULT_ADMIN_UIDS = ['VOvH4mVRHsQbZZg9AqV9UCmf97y2'];
+
+/**
+ * Returns the trusted Firebase Auth UID allowlist for admin-only backend routes.
+ */
+function getTrustedAdminUids(env = process.env) {
+  const raw = (env.ADMIN_UIDS || '').trim();
+  if (!raw) {
+    return [...DEFAULT_ADMIN_UIDS];
+  }
+  const parsed = raw
+    .split(',')
+    .map((uid) => uid.trim())
+    .filter(Boolean);
+  return parsed.length > 0 ? parsed : [...DEFAULT_ADMIN_UIDS];
+}
+
 module.exports = {
   validateRazorpayTestConfig,
   loadFirebaseServiceAccount,
+  getTrustedAdminUids,
 };
