@@ -23,7 +23,7 @@ function handleRouteError(res, error) {
     return res.status(error.statusCode).json({ error: error.message });
   }
 
-  // Razorpay Node SDK rejects with a plain object `{ statusCode, error: { code, description, source, step, reason, field } }`.
+  // Razorpay Node SDK rejects with a plain object `{ statusCode, error: { code, description } }`.
   if (error && typeof error === 'object' && error.error && typeof error.error === 'object') {
     const gatewayStatus = Number.isInteger(Number(error.statusCode))
       ? Number(error.statusCode)
@@ -32,13 +32,9 @@ function handleRouteError(res, error) {
     const description =
       sanitizeLogText(error.error.description || error.error.reason || '', 200) ||
       'Payment gateway error';
-    const reason = sanitizeLogText(error.error.reason || 'none', 80) || 'none';
-    const source = sanitizeLogText(error.error.source || 'none', 64) || 'none';
-    const step = sanitizeLogText(error.error.step || 'none', 64) || 'none';
-    const field = sanitizeLogText(error.error.field || 'none', 64) || 'none';
 
     console.error(
-      `[Payment Route Error] Razorpay API error (status=${gatewayStatus}, code=${code}, reason=${reason}, source=${source}, step=${step}, field=${field}): ${description}`
+      `[Payment Route Error] Razorpay API error (status=${gatewayStatus}, code=${code}): ${description}`
     );
 
     if (gatewayStatus === 400) {

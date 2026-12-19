@@ -53,10 +53,7 @@ test('handleRouteError extracts Razorpay 401 SDK plain object safely without log
     error: {
       code: 'BAD_REQUEST_ERROR',
       description: 'Authentication failed for key rzp_test_SecretLeak1234',
-      reason: 'invalid_api_key',
       source: 'business',
-      step: 'payment_initiation',
-      field: 'key_id',
     },
   };
 
@@ -71,10 +68,6 @@ test('handleRouteError extracts Razorpay 401 SDK plain object safely without log
   assert.doesNotMatch(logs[0], /rzp_test_SecretLeak1234/);
   assert.match(logs[0], /status=401/);
   assert.match(logs[0], /code=BAD_REQUEST_ERROR/);
-  assert.match(logs[0], /reason=invalid_api_key/);
-  assert.match(logs[0], /source=business/);
-  assert.match(logs[0], /step=payment_initiation/);
-  assert.match(logs[0], /field=key_id/);
   assert.match(logs[0], /Authentication failed/);
 });
 
